@@ -1,4 +1,7 @@
 import os
+import json
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from flask import Flask, render_template, request, redirect, url_for, flash, session, abort
@@ -6,7 +9,7 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import generate_password_hash, check_password_hash
-from sqlalchemy import or_, text
+from sqlalchemy import or_, text, inspect
 
 from config import Config
 
@@ -67,6 +70,7 @@ class OrderItem(db.Model):
     product_name = db.Column(db.String(180), nullable=False)
     quantity = db.Column(db.Integer, nullable=False)
     unit_price = db.Column(db.Numeric(12, 2), nullable=False)
+    product_id = db.Column(db.Integer, db.ForeignKey("product.id"), nullable=True)
 
 @login_manager.user_loader
 def load_user(user_id):
@@ -80,6 +84,24 @@ def admin_required(view):
             abort(403)
         return view(*args, **kwargs)
     return wrapped
+
+
+def paystack_request(path, secret_key, payload=None):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = Request(
+        "https://api.paystack.co" + path,
+        data=data,
+        headers={"Authorization": "Bearer " + secret_key, "Content-Type": "application/json"},
+        method="POST" if payload is not None else "GET",
+    )
+    try:
+        with urlopen(req, timeout=20) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+        raise RuntimeError("Payment provider request failed.") from exc
+    if not result.get("status"):
+        raise RuntimeError("Payment provider rejected the request.")
+    return result.get("data", {})
 
 def create_app():
     app = Flask(__name__)
@@ -223,13 +245,93 @@ def create_app():
                         db.session.rollback()
                         flash("A product's stock has changed. Please review your cart.", "error")
                         return redirect(url_for("cart"))
-                    order.items.append(OrderItem(product_name=product.name, quantity=qty, unit_price=product.price))
+                    order.items.append(OrderItem(product_name=product.name, quantity=qty,
+                                                 unit_price=product.price, product_id=product.id))
                 db.session.add(order)
                 db.session.commit()
+                if not app.config["DEMO_MODE"]:
+                    secret_key = app.config["PAYSTACK_SECRET_KEY"]
+                    if not secret_key:
+                        db.session.delete(order)
+                        db.session.commit()
+                        flash("Online payment is not configured yet. Please contact the store owner.", "error")
+                        return redirect(url_for("checkout"))
+                    try:
+                        payment = paystack_request("/transaction/initialize", secret_key, {
+                            "email": current_user.email,
+                            "amount": int((total * 100).quantize(Decimal("1"))),
+                            "currency": app.config["CURRENCY"],
+                            "reference": order.reference,
+                            "callback_url": url_for("payment_callback", _external=True),
+                            "metadata": {"order_reference": order.reference, "customer_id": current_user.id},
+                        })
+                    except RuntimeError:
+                        db.session.delete(order)
+                        db.session.commit()
+                        flash("We could not start the payment. Please try again.", "error")
+                        return redirect(url_for("checkout"))
+                    session["cart"] = {}
+                    return redirect(payment.get("authorization_url") or url_for("checkout"))
                 session["cart"] = {}
-                flash("Order placed. Payment is not collected in this demo build; the order is marked unpaid.", "success")
+                flash("Demo order created. No payment was collected.", "success")
                 return redirect(url_for("my_orders"))
         return render_template("checkout.html", lines=lines, total=total)
+
+
+    @app.get("/payment/callback")
+    @login_required
+    def payment_callback():
+        reference = request.args.get("reference", "").strip()
+        if not reference:
+            flash("Payment reference is missing.", "error")
+            return redirect(url_for("my_orders"))
+        order = Order.query.filter_by(reference=reference, customer_id=current_user.id).first()
+        if not order:
+            abort(404)
+        if order.payment_status == "paid":
+            flash("This order has already been paid.", "success")
+            return redirect(url_for("my_orders"))
+        secret_key = app.config["PAYSTACK_SECRET_KEY"]
+        if not secret_key:
+            flash("Payment verification is unavailable. Contact the store owner.", "error")
+            return redirect(url_for("my_orders"))
+        try:
+            payment = paystack_request("/transaction/verify/" + reference, secret_key)
+        except RuntimeError:
+            flash("We could not verify your payment yet. Check your orders again shortly.", "error")
+            return redirect(url_for("my_orders"))
+        expected_amount = int((Decimal(order.total) * 100).quantize(Decimal("1")))
+        if (payment.get("status") != "success"
+                or payment.get("reference") != order.reference
+                or int(payment.get("amount", -1)) != expected_amount
+                or payment.get("currency") != app.config["CURRENCY"]
+                or (payment.get("customer") or {}).get("email", "").lower() != order.email.lower()):
+            order.payment_status = "failed"
+            db.session.commit()
+            flash("Payment could not be confirmed. Contact the store owner if money was deducted.", "error")
+            return redirect(url_for("my_orders"))
+        try:
+            for item in order.items:
+                if item.product_id:
+                    product = db.session.execute(
+                        db.select(Product).where(Product.id == item.product_id).with_for_update()
+                    ).scalar_one_or_none()
+                    if not product or product.stock < item.quantity:
+                        order.status = "review"
+                        order.payment_status = "paid"
+                        db.session.commit()
+                        flash("Payment received, but stock needs manual review. Contact the store owner.", "error")
+                        return redirect(url_for("my_orders"))
+                    product.stock -= item.quantity
+            order.payment_status = "paid"
+            order.status = "processing"
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            flash("Payment was received but order confirmation needs support review.", "error")
+            return redirect(url_for("my_orders"))
+        flash("Payment confirmed. Your order is now processing.", "success")
+        return redirect(url_for("my_orders"))
 
     @app.get("/account/orders")
     @login_required
@@ -437,6 +539,12 @@ def create_app():
 
     with app.app_context():
         db.create_all()
+        inspector = inspect(db.engine)
+        if "order_item" in inspector.get_table_names():
+            existing_columns = {column["name"] for column in inspector.get_columns("order_item")}
+            if "product_id" not in existing_columns:
+                db.session.execute(text("ALTER TABLE order_item ADD COLUMN product_id INTEGER REFERENCES product(id)"))
+                db.session.commit()
 
     if app.config["DEMO_MODE"] and not Product.query.first():
         demo_items = [
