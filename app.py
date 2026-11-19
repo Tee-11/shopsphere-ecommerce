@@ -124,6 +124,31 @@ def paystack_request(path, secret_key, payload=None):
         raise RuntimeError("Payment provider rejected the request.")
     return result.get("data", {})
 
+
+def finalize_paid_order(order):
+    if order.payment_status == "paid":
+        return "already_confirmed"
+    locked_products = []
+    for item in order.items:
+        if not item.product_id:
+            continue
+        product = db.session.execute(
+            db.select(Product).where(Product.id == item.product_id).with_for_update()
+        ).scalar_one_or_none()
+        if not product or product.stock < item.quantity:
+            order.payment_status = "paid"
+            order.status = "review"
+            db.session.commit()
+            return "paid_stock_review"
+        locked_products.append((product, item.quantity))
+    for product, quantity in locked_products:
+        product.stock -= quantity
+    order.payment_status = "paid"
+    order.status = "processing"
+    db.session.commit()
+    return "confirmed"
+
+
 def create_app():
     app = Flask(__name__)
     app.config.from_object(Config)
@@ -331,24 +356,13 @@ def create_app():
             flash("Payment could not be confirmed. Contact the store owner if money was deducted.", "error")
             return redirect(url_for("my_orders"))
         try:
-            for item in order.items:
-                if item.product_id:
-                    product = db.session.execute(
-                        db.select(Product).where(Product.id == item.product_id).with_for_update()
-                    ).scalar_one_or_none()
-                    if not product or product.stock < item.quantity:
-                        order.status = "review"
-                        order.payment_status = "paid"
-                        db.session.commit()
-                        flash("Payment received, but stock needs manual review. Contact the store owner.", "error")
-                        return redirect(url_for("my_orders"))
-                    product.stock -= item.quantity
-            order.payment_status = "paid"
-            order.status = "processing"
-            db.session.commit()
+            result = finalize_paid_order(order)
         except Exception:
             db.session.rollback()
             flash("Payment was received but order confirmation needs support review.", "error")
+            return redirect(url_for("my_orders"))
+        if result == "paid_stock_review":
+            flash("Payment received, but stock needs manual review. Contact the store owner.", "error")
             return redirect(url_for("my_orders"))
         flash("Payment confirmed. Your order is now processing.", "success")
         return redirect(url_for("my_orders"))
@@ -394,21 +408,8 @@ def create_app():
             order.payment_status = "failed"
             db.session.commit()
             return {"status": "payment_mismatch"}, 400
-        for item in order.items:
-            if item.product_id:
-                product = db.session.execute(
-                    db.select(Product).where(Product.id == item.product_id).with_for_update()
-                ).scalar_one_or_none()
-                if not product or product.stock < item.quantity:
-                    order.payment_status = "paid"
-                    order.status = "review"
-                    db.session.commit()
-                    return {"status": "paid_stock_review"}
-                product.stock -= item.quantity
-        order.payment_status = "paid"
-        order.status = "processing"
-        db.session.commit()
-        return {"status": "confirmed"}
+        result = finalize_paid_order(order)
+        return {"status": result}
 
     @app.get("/account/orders")
     @login_required
