@@ -12,6 +12,8 @@ from flask_login import LoginManager, UserMixin, login_user, logout_user, login_
 from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy import or_, text, inspect
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+from email_service import send_store_email
 
 from config import Config
 
@@ -270,6 +272,49 @@ def create_app():
             flash("Email or password is incorrect.", "error")
         return render_template("auth.html", mode="login")
 
+    @app.route("/forgot-password", methods=["GET", "POST"])
+    def forgot_password():
+        if request.method == "POST":
+            email = request.form.get("email", "").strip().lower()
+            user = User.query.filter_by(email=email).first() if len(email) <= 255 else None
+            if user and app.config.get("MAIL_SERVER") and app.config.get("MAIL_DEFAULT_SENDER"):
+                serializer = URLSafeTimedSerializer(app.config["SECRET_KEY"], salt="shopsphere-password-reset")
+                token = serializer.dumps({"user_id": user.id, "password_hash": user.password_hash})
+                reset_url = url_for("reset_password", token=token, _external=True)
+                try:
+                    send_store_email(
+                        app.config, user.email, f"Reset your {app.config['STORE_NAME']} password",
+                        f"Hello {user.name},\\n\\nUse this link within one hour to reset your password:\\n{reset_url}\\n\\nIf you did not request this, ignore this email."
+                    )
+                except Exception:
+                    app.logger.exception("Password reset email could not be sent")
+            flash("If an account matches that email address, password reset instructions will be sent.", "info")
+            return redirect(url_for("login"))
+        return render_template("forgot_password.html")
+
+    @app.route("/reset-password/<token>", methods=["GET", "POST"])
+    def reset_password(token):
+        serializer = URLSafeTimedSerializer(app.config["SECRET_KEY"], salt="shopsphere-password-reset")
+        try:
+            data = serializer.loads(token, max_age=3600)
+        except (BadSignature, SignatureExpired):
+            flash("That password reset link is invalid or has expired. Request a new one.", "error")
+            return redirect(url_for("forgot_password"))
+        user = db.session.get(User, data.get("user_id"))
+        if not user or data.get("password_hash") != user.password_hash:
+            flash("That password reset link is invalid or has already been used.", "error")
+            return redirect(url_for("forgot_password"))
+        if request.method == "POST":
+            password = request.form.get("password", "")
+            if len(password) < 8 or len(password) > 128:
+                flash("Your new password must contain 8 to 128 characters.", "error")
+            else:
+                user.set_password(password)
+                db.session.commit()
+                flash("Your password has been changed. You can now sign in.", "success")
+                return redirect(url_for("login"))
+        return render_template("reset_password.html")
+
     @app.post("/logout")
     @login_required
     def logout():
@@ -377,6 +422,13 @@ def create_app():
         if result == "paid_stock_review":
             flash("Payment received, but stock needs manual review. Contact the store owner.", "error")
             return redirect(url_for("my_orders"))
+        try:
+            send_store_email(
+                app.config, order.email, f"Payment confirmed — {app.config['STORE_NAME']}",
+                f"Hello {order.customer_name},\\n\\nYour payment for order {order.reference} has been confirmed. The order is now processing."
+            )
+        except Exception:
+            app.logger.exception("Payment confirmation email could not be sent")
         flash("Payment confirmed. Your order is now processing.", "success")
         return redirect(url_for("my_orders"))
 
@@ -422,6 +474,14 @@ def create_app():
             db.session.commit()
             return {"status": "payment_mismatch"}, 400
         result = finalize_paid_order(order)
+        if result == "confirmed":
+            try:
+                send_store_email(
+                    app.config, order.email, f"Payment confirmed — {app.config['STORE_NAME']}",
+                    f"Hello {order.customer_name},\\n\\nYour payment for order {order.reference} has been confirmed. The order is now processing."
+                )
+            except Exception:
+                app.logger.exception("Webhook payment email could not be sent")
         return {"status": result}
 
     @app.get("/account/orders")
@@ -585,6 +645,15 @@ def create_app():
                     if status == "shipped" and not order.shipped_at:
                         order.shipped_at = datetime.now(timezone.utc)
                     db.session.commit()
+                    try:
+                        email_body = (
+                            f"Hello {order.customer_name},\\n\\nYour order {order.reference} is now marked as: {status}.\\n"
+                            + (f"Carrier: {order.shipping_carrier}\\n" if order.shipping_carrier else "")
+                            + (f"Tracking number: {order.tracking_number}\\n" if order.tracking_number else "")
+                        )
+                        send_store_email(app.config, order.email, f"Order update — {app.config['STORE_NAME']}", email_body)
+                    except Exception:
+                        app.logger.exception("Order status email could not be sent")
                     flash("Order and delivery details updated.", "success")
         return redirect(url_for("admin_dashboard"))
 
