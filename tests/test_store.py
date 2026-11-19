@@ -338,3 +338,28 @@ def test_registration_rejects_password_over_128_characters(store):
     assert response.status_code == 200
     with shop_app.app_context():
         assert User.query.filter_by(email="long-password@example.test").first() is None
+
+
+
+def test_admin_dashboard_shows_store_analytics(store):
+    client, ids = store
+    sign_in(client, "admin@example.test")
+    with shop_app.app_context():
+        order = Order(
+            reference="SS-ANALYTICS123",
+            customer_id=ids["customer"],
+            customer_name="Test Customer",
+            email="customer@example.test",
+            address="12 Example Street, Lagos, Nigeria",
+            total=15000,
+            payment_status="paid",
+            status="processing",
+        )
+        db.session.add(order)
+        db.session.commit()
+    response = client.get("/admin")
+    assert response.status_code == 200
+    assert b"Paid sales" in response.data
+    assert b"Paid orders" in response.data
+    assert b"Pending orders" in response.data
+    assert b"Low-stock products" in response.data
