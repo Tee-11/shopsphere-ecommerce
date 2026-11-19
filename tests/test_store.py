@@ -1,4 +1,7 @@
 import pytest
+import json
+import hmac
+import hashlib
 import app as shop_module
 
 from app import app as shop_app, db, User, Product, Order
@@ -147,3 +150,75 @@ def test_verified_paystack_callback_marks_order_paid_and_decrements_stock(store,
         assert order.payment_status == "paid"
         assert order.status == "processing"
         assert product.stock == 4
+
+
+def test_signed_paystack_webhook_confirms_payment_once(store, monkeypatch):
+    client, ids = store
+    shop_app.config.update(DEMO_MODE=False, PAYSTACK_SECRET_KEY="sk_test_webhook")
+    with shop_app.app_context():
+        order = Order(
+            reference="SS-WEBHOOK123",
+            customer_id=ids["customer"],
+            customer_name="Test Customer",
+            email="customer@example.test",
+            address="12 Example Street, Lagos, Nigeria",
+            total=30000,
+        )
+        order.items.append(OrderItem(
+            product_name="Test Backpack",
+            quantity=2,
+            unit_price=15000,
+            product_id=ids["product"],
+        ))
+        db.session.add(order)
+        db.session.commit()
+
+    def fake_verify(path, secret, payload=None):
+        assert path == "/transaction/verify/SS-WEBHOOK123"
+        return {
+            "status": "success",
+            "reference": "SS-WEBHOOK123",
+            "amount": 3000000,
+            "currency": "NGN",
+            "customer": {"email": "customer@example.test"},
+        }
+
+    monkeypatch.setattr(shop_module, "paystack_request", fake_verify)
+    body = json.dumps({
+        "event": "charge.success",
+        "data": {"reference": "SS-WEBHOOK123"},
+    }).encode("utf-8")
+    signature = hmac.new(b"sk_test_webhook", body, hashlib.sha512).hexdigest()
+    response = client.post(
+        "/payment/webhook",
+        data=body,
+        content_type="application/json",
+        headers={"x-paystack-signature": signature},
+    )
+    assert response.status_code == 200
+    assert response.json["status"] == "confirmed"
+    duplicate = client.post(
+        "/payment/webhook",
+        data=body,
+        content_type="application/json",
+        headers={"x-paystack-signature": signature},
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json["status"] == "already_confirmed"
+    with shop_app.app_context():
+        product = db.session.get(Product, ids["product"])
+        order = Order.query.filter_by(reference="SS-WEBHOOK123").one()
+        assert order.payment_status == "paid"
+        assert product.stock == 4
+
+
+def test_paystack_webhook_rejects_invalid_signature(store):
+    client, _ = store
+    shop_app.config.update(DEMO_MODE=False, PAYSTACK_SECRET_KEY="sk_test_webhook")
+    response = client.post(
+        "/payment/webhook",
+        data=b'{"event":"charge.success","data":{"reference":"fake"}}',
+        content_type="application/json",
+        headers={"x-paystack-signature": "invalid"},
+    )
+    assert response.status_code == 401
