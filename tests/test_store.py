@@ -6,7 +6,7 @@ from app import app as shop_app, db, User, Product, Order
 
 @pytest.fixture
 def store():
-    shop_app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
+    shop_app.config.update(TESTING=True, WTF_CSRF_ENABLED=False, DEMO_MODE=True, PAYSTACK_SECRET_KEY="")
     with shop_app.app_context():
         db.drop_all()
         db.create_all()
