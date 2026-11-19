@@ -4,7 +4,7 @@ import hmac
 import hashlib
 import app as shop_module
 
-from app import app as shop_app, db, User, Product, Order, OrderItem
+from app import app as shop_app, db, User, Product, Order, OrderItem, upload_product_image
 
 
 @pytest.fixture
@@ -222,3 +222,55 @@ def test_paystack_webhook_rejects_invalid_signature(store):
         headers={"x-paystack-signature": "invalid"},
     )
     assert response.status_code == 401
+
+
+def test_admin_can_add_delivery_tracking(store):
+    client, ids = store
+    sign_in(client, "customer@example.test")
+    with shop_app.app_context():
+        order = Order(
+            reference="SS-TRACK123",
+            customer_id=ids["customer"],
+            customer_name="Test Customer",
+            email="customer@example.test",
+            address="12 Example Street, Lagos, Nigeria",
+            total=15000,
+        )
+        db.session.add(order)
+        db.session.commit()
+        order_id = order.id
+    client.post("/logout", follow_redirects=True)
+    sign_in(client, "admin@example.test")
+    response = client.post(
+        f"/admin/orders/{order_id}/status",
+        data={
+            "status": "shipped",
+            "shipping_carrier": "Demo Logistics",
+            "tracking_number": "TRACK-12345",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with shop_app.app_context():
+        order = db.session.get(Order, order_id)
+        assert order.status == "shipped"
+        assert order.shipping_carrier == "Demo Logistics"
+        assert order.tracking_number == "TRACK-12345"
+        assert order.shipped_at is not None
+
+
+def test_product_image_upload_rejects_unsupported_file_type(store):
+    from io import BytesIO
+    from werkzeug.datastructures import FileStorage
+    image = FileStorage(stream=BytesIO(b"not an image"), filename="file.gif", content_type="image/gif")
+    with pytest.raises(ValueError):
+        upload_product_image(image)
+
+
+def test_product_form_supports_image_upload(store):
+    client, _ = store
+    sign_in(client, "admin@example.test")
+    response = client.get("/admin/products/new")
+    assert response.status_code == 200
+    assert b'enctype="multipart/form-data"' in response.data
+    assert b'name="image_file"' in response.data
