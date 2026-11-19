@@ -240,7 +240,7 @@ def create_app():
                 flash("Please enter a complete delivery address.", "error")
             else:
                 import secrets
-                order = Order(reference="SS-" + secrets.token_hex(6).upper(), customer_id=current_user.id,
+                order = Order(reference="SS-" + secrets.token_hex(16).upper(), customer_id=current_user.id,
                               customer_name=current_user.name, email=current_user.email, address=address, total=total)
                 for product, qty in lines:
                     if product.stock < qty:
@@ -281,13 +281,12 @@ def create_app():
 
 
     @app.get("/payment/callback")
-    @login_required
     def payment_callback():
         reference = request.args.get("reference", "").strip()
         if not reference:
             flash("Payment reference is missing.", "error")
             return redirect(url_for("my_orders"))
-        order = Order.query.filter_by(reference=reference, customer_id=current_user.id).with_for_update().first()
+        order = Order.query.filter_by(reference=reference).with_for_update().first()
         if not order:
             abort(404)
         if order.payment_status == "paid":
