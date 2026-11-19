@@ -156,7 +156,19 @@ def create_app():
     login_manager.init_app(app)
     login_manager.login_view = "login"
     login_manager.login_message_category = "info"
+    login_manager.session_protection = "strong"
     csrf.init_app(app)
+
+    @app.after_request
+    def add_security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        if app.config.get("SESSION_COOKIE_SECURE"):
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        return response
 
     @app.context_processor
     def shared_context():
@@ -230,8 +242,8 @@ def create_app():
             name = request.form.get("name", "").strip()
             email = request.form.get("email", "").strip().lower()
             password = request.form.get("password", "")
-            if not name or len(name) > 120 or "@" not in email or len(password) < 8:
-                flash("Enter a valid name and email. Passwords must contain at least 8 characters.", "error")
+            if not name or len(name) > 120 or len(email) > 255 or "@" not in email or len(password) < 8 or len(password) > 128:
+                flash("Enter a valid name and email. Passwords must contain 8 to 128 characters.", "error")
             elif User.query.filter_by(email=email).first():
                 flash("An account with that email already exists.", "error")
             else:
@@ -250,8 +262,9 @@ def create_app():
             return redirect(url_for("home"))
         if request.method == "POST":
             email = request.form.get("email", "").strip().lower()
-            user = User.query.filter_by(email=email).first()
-            if user and user.check_password(request.form.get("password", "")):
+            password = request.form.get("password", "")
+            user = User.query.filter_by(email=email).first() if len(email) <= 255 and len(password) <= 128 else None
+            if user and user.check_password(password):
                 login_user(user)
                 return redirect(url_for("admin_dashboard" if user.is_admin else "home"))
             flash("Email or password is incorrect.", "error")
