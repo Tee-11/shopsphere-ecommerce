@@ -384,7 +384,7 @@ def test_password_reset_link_expires_and_can_only_be_used_once(store, monkeypatc
     monkeypatch.setattr(shop_module, "send_store_email", capture_email)
     shop_app.config.update(MAIL_SERVER="smtp.example.test", MAIL_DEFAULT_SENDER="store@example.test")
     client.post("/forgot-password", data={"email": "customer@example.test"})
-    match = re.search(r"https?://[^\\s]+", captured["body"])
+    match = re.search(r"https?://[^\s]+", captured["body"])
     assert match
     token = match.group(0).rsplit("/", 1)[-1]
     changed = client.post(f"/reset-password/{token}", data={"password": "a-new-secure-password"}, follow_redirects=True)
@@ -404,7 +404,7 @@ def test_password_reset_rejects_short_password(store, monkeypatch):
     monkeypatch.setattr(shop_module, "send_store_email", lambda config, recipient, subject, body: captured.setdefault("body", body))
     shop_app.config.update(MAIL_SERVER="smtp.example.test", MAIL_DEFAULT_SENDER="store@example.test")
     client.post("/forgot-password", data={"email": "customer@example.test"})
-    token = re.search(r"https?://[^\\s]+", captured["body"]).group(0).rsplit("/", 1)[-1]
+    token = re.search(r"https?://[^\s]+", captured["body"]).group(0).rsplit("/", 1)[-1]
     response = client.post(f"/reset-password/{token}", data={"password": "short"}, follow_redirects=True)
     assert b"8 to 128 characters" in response.data
 
