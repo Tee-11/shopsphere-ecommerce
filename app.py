@@ -6,7 +6,7 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import generate_password_hash, check_password_hash
-from sqlalchemy import or_
+from sqlalchemy import or_, text
 
 from config import Config
 
@@ -296,7 +296,7 @@ def create_app():
     @app.get("/health")
     def health():
         try:
-            db.session.execute(db.text("SELECT 1"))
+            db.session.execute(text("SELECT 1"))
             return {"status": "ok", "database": "connected", "mode": "demo" if app.config["DEMO_MODE"] else "production"}
         except Exception:
             db.session.rollback()
