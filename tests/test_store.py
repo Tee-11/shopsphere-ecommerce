@@ -4,7 +4,7 @@ import hmac
 import hashlib
 import app as shop_module
 
-from app import app as shop_app, db, User, Product, Order
+from app import app as shop_app, db, User, Product, Order, OrderItem
 
 
 @pytest.fixture
