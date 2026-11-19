@@ -28,7 +28,7 @@ This is the first working foundation, not yet a finished commercial release. The
 
 ## Render + Neon
 
-Create a Neon project and database, then copy its pooled or direct PostgreSQL connection string into Render as DATABASE_URL. Ensure the URL starts with `postgresql://` and includes SSL settings required by Neon. Set a unique SECRET_KEY, DEMO_MODE=true for the public demo, STORE_NAME, and CURRENCY. Deploy using the included render.yaml.
+Create a Neon project and database, then copy its pooled or direct PostgreSQL connection string into Render as DATABASE_URL. Ensure the URL starts with `postgresql://` and includes SSL settings required by Neon. Set a unique SECRET_KEY, DEMO_MODE=true for the public demo, STORE_NAME, CURRENCY, and a long random SETUP_TOKEN. Deploy using the included render.yaml. For the first admin, open /setup-admin and enter the SETUP_TOKEN plus the admin details. This page disables itself after the first admin is created. Keep the token private and remove or rotate it after setup.
 
 ## Demo and production modes
 
@@ -43,7 +43,7 @@ Checkout currently creates an unpaid order only. It does not collect money. Pays
 
 ## Admin access
 
-Create the first administrator through the CLI command `flask --app app create-admin`. Do not expose admin registration publicly.
+For a hosted installation, create the first administrator at `/setup-admin` using the private `SETUP_TOKEN` environment variable. The page becomes unavailable once an administrator exists. Locally, the CLI command `flask --app app create-admin` is also available. Do not expose ordinary admin registration publicly.
 
 ## Licence and resale
 
