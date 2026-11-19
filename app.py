@@ -62,6 +62,9 @@ class Order(db.Model):
     total = db.Column(db.Numeric(12, 2), nullable=False)
     status = db.Column(db.String(30), default="pending", nullable=False)
     payment_status = db.Column(db.String(30), default="unpaid", nullable=False)
+    shipping_carrier = db.Column(db.String(100), nullable=True)
+    tracking_number = db.Column(db.String(100), nullable=True)
+    shipped_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, server_default=db.func.now())
     customer = db.relationship("User", backref="orders")
     items = db.relationship("OrderItem", backref="order", cascade="all, delete-orphan")
@@ -550,9 +553,19 @@ def create_app():
             if status in {"processing", "shipped", "completed"} and order.payment_status != "paid" and not app.config["DEMO_MODE"]:
                 flash("This order cannot be fulfilled until payment is verified.", "error")
             else:
-                order.status = status
-                db.session.commit()
-                flash("Order status updated.", "success")
+                carrier = request.form.get("shipping_carrier", "").strip()
+                tracking = request.form.get("tracking_number", "").strip()
+                if len(carrier) > 100 or len(tracking) > 100:
+                    flash("Shipping carrier and tracking number must be 100 characters or fewer.", "error")
+                else:
+                    from datetime import datetime, timezone
+                    order.status = status
+                    order.shipping_carrier = carrier or None
+                    order.tracking_number = tracking or None
+                    if status == "shipped" and not order.shipped_at:
+                        order.shipped_at = datetime.now(timezone.utc)
+                    db.session.commit()
+                    flash("Order and delivery details updated.", "success")
         return redirect(url_for("admin_dashboard"))
 
 
@@ -645,6 +658,17 @@ def create_app():
             if "product_id" not in existing_columns:
                 db.session.execute(text("ALTER TABLE order_item ADD COLUMN product_id INTEGER REFERENCES product(id)"))
                 db.session.commit()
+        if "order" in inspector.get_table_names():
+            order_columns = {column["name"] for column in inspector.get_columns("order")}
+            for column_name, column_type in [
+                ("shipping_carrier", "VARCHAR(100)"),
+                ("tracking_number", "VARCHAR(100)"),
+                ("shipped_at", "TIMESTAMP"),
+            ]:
+                if column_name not in order_columns:
+                    statement = "ALTER TABLE \"order\" ADD COLUMN " + column_name + " " + column_type
+                    db.session.execute(text(statement))
+                    db.session.commit()
 
     if app.config["DEMO_MODE"] and not Product.query.first():
         demo_items = [
