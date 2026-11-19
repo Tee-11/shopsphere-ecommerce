@@ -312,3 +312,29 @@ def test_payment_stock_check_does_not_partially_deduct_items(store):
         assert db.session.get(Product, unavailable.id).stock == 0
         assert order.payment_status == "paid"
         assert order.status == "review"
+
+
+
+def test_security_headers_are_added(store):
+    client, _ = store
+    response = client.get("/")
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["X-Frame-Options"] == "SAMEORIGIN"
+    assert response.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    assert response.headers["Permissions-Policy"] == "camera=(), microphone=(), geolocation=()"
+
+
+def test_registration_rejects_password_over_128_characters(store):
+    client, _ = store
+    response = client.post(
+        "/register",
+        data={
+            "name": "Long Password User",
+            "email": "long-password@example.test",
+            "password": "x" * 129,
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with shop_app.app_context():
+        assert User.query.filter_by(email="long-password@example.test").first() is None
