@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <span class="eyebrow"><span class="eyebrow-line"></span> THE EVERYDAY EDIT</span>
+    <h1>Good things.<br><em>Well chosen.</em></h1>
+    <p>Discover useful, beautiful essentials for the way you live. A considered collection, with something for every day.</p>
+    <div class="hero-actions"><a class="button button-dark" href="{{ url_for('shop') }}">Explore the collection <span>↗</span></a><a class="quiet-link" href="#featured">Discover what's new</a></div>
+    <div class="hero-note"><span class="note-stars">★★★★★</span><span>Thoughtful finds for everyday life</span></div>
+  </div>
+  <div class="hero-art"><div class="hero-image" role="img" aria-label="Curated everyday lifestyle products"></div><div class="floating-card"><span class="floating-kicker">THE NEW COLLECTION</span><strong>Made for<br>everyday.</strong><span class="floating-arrow">↗</span></div><div class="hero-stamp">SHOP<br>WITH<br>INTENTION</div></div>
+</section>
+<section class="benefit-strip"><div><span class="benefit-icon">✳</span><span><strong>Curated quality</strong><small>Useful things, chosen well</small></span></div><div><span class="benefit-icon">◇</span><span><strong>Easy ordering</strong><small>A simple shopping experience</small></span></div><div><span class="benefit-icon">↗</span><span><strong>Here to help</strong><small>Support when you need it</small></span></div></section>
+<section class="section" id="featured">
+  <div class="section-heading"><div><span class="eyebrow">A FEW GOOD FINDS</span><h2>Featured <em>favourites.</em></h2></div><a class="quiet-link" href="{{ url_for('shop') }}">View all products ↗</a></div>
+  {% if products %}<div class="product-grid">{% for product in products %}<article class="product-card"><a class="product-image" href="{{ url_for('product_detail', slug=product.slug) }}">{% if product.image_url %}<img src="{{ product.image_url }}" alt="{{ product.name }}" loading="lazy">{% else %}<div class="image-placeholder">SS</div>{% endif %}{% if product.featured %}<span class="product-tag">FEATURED</span>{% endif %}</a><div class="product-meta"><div><a class="product-name" href="{{ url_for('product_detail', slug=product.slug) }}">{{ product.name }}</a><span class="product-category">{{ product.category.name if product.category else 'Collection' }}</span></div><strong>{{ currency }} {{ product.price|money }}</strong></div><form method="post" action="{{ url_for('cart') }}" class="quick-add"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="product_id" value="{{ product.id }}"><button type="submit">Add to bag <span>+</span></button></form></article>{% endfor %}</div>{% else %}<div class="empty-state"><h3>Your collection starts here.</h3><p>Add products from the admin dashboard to bring this storefront to life.</p></div>{% endif %}
+</section>
+<section class="editorial"><div class="editorial-image"></div><div class="editorial-copy"><span class="eyebrow">LESS, BUT BETTER</span><h2>Find your new<br><em>everyday favourite.</em></h2><p>From useful essentials to little upgrades, explore a collection designed to make everyday choices feel a little easier.</p><a class="button button-light" href="{{ url_for('shop') }}">Shop the collection ↗</a></div></section>
+{% endblock %}
