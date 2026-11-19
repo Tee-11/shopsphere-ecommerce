@@ -293,6 +293,34 @@ def create_app():
             flash("Order status updated.", "success")
         return redirect(url_for("admin_dashboard"))
 
+
+    @app.route("/setup-admin", methods=["GET", "POST"])
+    def setup_admin():
+        # One-time bootstrap: unavailable after the first administrator exists.
+        if User.query.filter_by(is_admin=True).first() or not app.config["SETUP_TOKEN"]:
+            abort(404)
+        if request.method == "POST":
+            supplied_token = request.form.get("setup_token", "")
+            name = request.form.get("name", "").strip()
+            email = request.form.get("email", "").strip().lower()
+            password = request.form.get("password", "")
+            import hmac
+            if not hmac.compare_digest(supplied_token, app.config["SETUP_TOKEN"]):
+                flash("Setup token is incorrect.", "error")
+            elif not name or "@" not in email or len(password) < 12:
+                flash("Enter a valid name and email. Admin passwords must contain at least 12 characters.", "error")
+            elif User.query.filter_by(email=email).first():
+                flash("An account with that email already exists.", "error")
+            else:
+                admin = User(name=name, email=email, is_admin=True)
+                admin.set_password(password)
+                db.session.add(admin)
+                db.session.commit()
+                login_user(admin)
+                flash("Your store administrator account is ready. The setup page is now disabled.", "success")
+                return redirect(url_for("admin_dashboard"))
+        return render_template("setup_admin.html")
+
     @app.get("/health")
     def health():
         try:
@@ -349,6 +377,26 @@ def create_app():
 
     with app.app_context():
         db.create_all()
+
+    if app.config["DEMO_MODE"] and not Product.query.first():
+        demo_items = [
+            ("Everyday Backpack", "everyday-backpack", "A versatile everyday backpack with organised storage.", "Accessories", 18500, 18, "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?w=900"),
+            ("Minimal Wristwatch", "minimal-wristwatch", "A clean, modern watch for everyday wear.", "Accessories", 32500, 12, "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=900"),
+            ("Wireless Headphones", "wireless-headphones", "Comfortable wireless headphones for work and travel.", "Electronics", 48900, 9, "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=900"),
+            ("Classic Trainers", "classic-trainers", "Comfortable trainers with a timeless silhouette.", "Fashion", 42000, 15, "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=900"),
+            ("Ceramic Table Lamp", "ceramic-table-lamp", "A warm, understated lamp for modern interiors.", "Home", 27500, 7, "https://images.unsplash.com/photo-1507473885765-e6ed057f782c?w=900"),
+            ("Everyday Sunglasses", "everyday-sunglasses", "Lightweight sunglasses with a classic frame.", "Fashion", 16000, 20, "https://images.unsplash.com/photo-1511499767150-a48a237f0083?w=900"),
+        ]
+        for name, slug, description, category_name, price, stock, image in demo_items:
+            category = Category.query.filter_by(name=category_name).first()
+            if not category:
+                category = Category(name=category_name, slug=category_name.lower())
+                db.session.add(category)
+                db.session.flush()
+            db.session.add(Product(name=name, slug=slug, description=description, category=category,
+                                   price=price, stock=stock, image_url=image, featured=True))
+        db.session.commit()
+
 
     return app
 
