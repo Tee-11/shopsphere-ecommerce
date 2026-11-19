@@ -23,4 +23,5 @@ jobs:
           SECRET_KEY: test-secret-key-for-ci
           DEMO_MODE: "false"
           DATABASE_URL: sqlite:///ci-test.db
+          PYTHONPATH: .
         run: pytest -q
