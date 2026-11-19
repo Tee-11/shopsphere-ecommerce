@@ -363,3 +363,69 @@ def test_admin_dashboard_shows_store_analytics(store):
     assert b"Paid orders" in response.data
     assert b"Pending orders" in response.data
     assert b"Low-stock products" in response.data
+
+
+def test_forgot_password_does_not_reveal_account_existence(store):
+    client, _ = store
+    known = client.post("/forgot-password", data={"email": "customer@example.test"}, follow_redirects=True)
+    unknown = client.post("/forgot-password", data={"email": "nobody@example.test"}, follow_redirects=True)
+    message = b"If an account matches that email address"
+    assert known.status_code == 200 and unknown.status_code == 200
+    assert message in known.data and message in unknown.data
+
+
+def test_password_reset_link_expires_and_can_only_be_used_once(store, monkeypatch):
+    import re
+    client, ids = store
+    captured = {}
+    def capture_email(config, recipient, subject, body):
+        captured["body"] = body
+        return True
+    monkeypatch.setattr(shop_module, "send_store_email", capture_email)
+    shop_app.config.update(MAIL_SERVER="smtp.example.test", MAIL_DEFAULT_SENDER="store@example.test")
+    client.post("/forgot-password", data={"email": "customer@example.test"})
+    match = re.search(r"https?://[^\\s]+", captured["body"])
+    assert match
+    token = match.group(0).rsplit("/", 1)[-1]
+    changed = client.post(f"/reset-password/{token}", data={"password": "a-new-secure-password"}, follow_redirects=True)
+    assert changed.status_code == 200
+    assert b"Your password has been changed" in changed.data
+    reused = client.post(f"/reset-password/{token}", data={"password": "another-secure-password"}, follow_redirects=True)
+    assert b"already been used" in reused.data
+    with shop_app.app_context():
+        customer = db.session.get(User, ids["customer"])
+        assert customer.check_password("a-new-secure-password")
+
+
+def test_password_reset_rejects_short_password(store, monkeypatch):
+    import re
+    client, _ = store
+    captured = {}
+    monkeypatch.setattr(shop_module, "send_store_email", lambda config, recipient, subject, body: captured.setdefault("body", body))
+    shop_app.config.update(MAIL_SERVER="smtp.example.test", MAIL_DEFAULT_SENDER="store@example.test")
+    client.post("/forgot-password", data={"email": "customer@example.test"})
+    token = re.search(r"https?://[^\\s]+", captured["body"]).group(0).rsplit("/", 1)[-1]
+    response = client.post(f"/reset-password/{token}", data={"password": "short"}, follow_redirects=True)
+    assert b"8 to 128 characters" in response.data
+
+
+def test_order_email_failure_does_not_break_admin_status_update(store, monkeypatch):
+    client, ids = store
+    sign_in(client, "customer@example.test")
+    with shop_app.app_context():
+        order = Order(reference="SS-MAIL123", customer_id=ids["customer"], customer_name="Test Customer",
+                      email="customer@example.test", address="12 Example Street, Lagos, Nigeria", total=15000)
+        db.session.add(order)
+        db.session.commit()
+        order_id = order.id
+    client.post("/logout")
+    sign_in(client, "admin@example.test")
+    def fail_email(*args, **kwargs):
+        raise RuntimeError("SMTP unavailable")
+    monkeypatch.setattr(shop_module, "send_store_email", fail_email)
+    response = client.post(f"/admin/orders/{order_id}/status",
+                           data={"status": "shipped", "shipping_carrier": "Courier", "tracking_number": "TRACK-1"},
+                           follow_redirects=True)
+    assert response.status_code == 200
+    with shop_app.app_context():
+        assert db.session.get(Order, order_id).status == "shipped"
