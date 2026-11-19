@@ -1,0 +1,103 @@
+import pytest
+
+from app import app as shop_app, db, User, Product, Order
+
+
+@pytest.fixture
+def store():
+    shop_app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
+    with shop_app.app_context():
+        db.drop_all()
+        db.create_all()
+        admin = User(name="Store Admin", email="admin@example.test", is_admin=True)
+        admin.set_password("a-secure-test-password")
+        customer = User(name="Test Customer", email="customer@example.test")
+        customer.set_password("a-secure-test-password")
+        product = Product(
+            name="Test Backpack",
+            slug="test-backpack",
+            description="A product used by automated tests.",
+            price=15000,
+            image_url="https://example.test/backpack.jpg",
+            stock=6,
+            active=True,
+        )
+        db.session.add_all([admin, customer, product])
+        db.session.commit()
+        ids = {"admin": admin.id, "customer": customer.id, "product": product.id}
+
+    client = shop_app.test_client()
+    yield client, ids
+
+    with shop_app.app_context():
+        db.session.remove()
+        db.drop_all()
+
+
+def sign_in(client, email):
+    response = client.post(
+        "/login",
+        data={"email": email, "password": "a-secure-test-password"},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+
+
+def test_home_and_health_are_available(store):
+    client, _ = store
+    assert client.get("/").status_code == 200
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json["database"] == "connected"
+
+
+def test_customer_cannot_open_admin_dashboard(store):
+    client, _ = store
+    sign_in(client, "customer@example.test")
+    assert client.get("/admin").status_code == 403
+
+
+def test_admin_can_edit_product(store):
+    client, ids = store
+    sign_in(client, "admin@example.test")
+    response = client.post(
+        f"/admin/products/{ids['product']}/edit",
+        data={
+            "name": "Updated Backpack",
+            "slug": "updated-backpack",
+            "description": "Updated description",
+            "image_url": "https://example.test/updated.jpg",
+            "price": "22000.00",
+            "stock": "9",
+            "category_id": "",
+            "featured": "on",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with shop_app.app_context():
+        product = db.session.get(Product, ids["product"])
+        assert product.name == "Updated Backpack"
+        assert product.slug == "updated-backpack"
+        assert product.stock == 9
+        assert product.featured is True
+
+
+def test_unpaid_demo_order_does_not_reduce_stock(store):
+    client, ids = store
+    sign_in(client, "customer@example.test")
+    with client.session_transaction() as session:
+        session["cart"] = {str(ids["product"]): 2}
+
+    response = client.post(
+        "/checkout",
+        data={"address": "12 Example Street, Lagos, Nigeria"},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with shop_app.app_context():
+        product = db.session.get(Product, ids["product"])
+        order = Order.query.one()
+        assert product.stock == 6
+        assert order.payment_status == "unpaid"
+        assert order.total == 30000
