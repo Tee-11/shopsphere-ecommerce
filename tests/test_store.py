@@ -4,7 +4,7 @@ import hmac
 import hashlib
 import app as shop_module
 
-from app import app as shop_app, db, User, Product, Order, OrderItem, upload_product_image
+from app import app as shop_app, db, User, Product, Order, OrderItem, upload_product_image, finalize_paid_order
 
 
 @pytest.fixture
@@ -274,3 +274,41 @@ def test_product_form_supports_image_upload(store):
     assert response.status_code == 200
     assert b'enctype="multipart/form-data"' in response.data
     assert b'name="image_file"' in response.data
+
+
+def test_payment_stock_check_does_not_partially_deduct_items(store):
+    _, ids = store
+    with shop_app.app_context():
+        unavailable = Product(
+            name="Unavailable Cable",
+            slug="unavailable-cable",
+            description="Out of stock test item",
+            price=5000,
+            image_url="",
+            stock=0,
+            active=True,
+        )
+        db.session.add(unavailable)
+        db.session.flush()
+        order = Order(
+            reference="SS-ATOMIC123",
+            customer_id=ids["customer"],
+            customer_name="Test Customer",
+            email="customer@example.test",
+            address="12 Example Street, Lagos, Nigeria",
+            total=35000,
+        )
+        order.items.append(OrderItem(
+            product_name="Test Backpack", quantity=2, unit_price=15000, product_id=ids["product"]
+        ))
+        order.items.append(OrderItem(
+            product_name="Unavailable Cable", quantity=1, unit_price=5000, product_id=unavailable.id
+        ))
+        db.session.add(order)
+        db.session.commit()
+        result = finalize_paid_order(order)
+        assert result == "paid_stock_review"
+        assert db.session.get(Product, ids["product"]).stock == 6
+        assert db.session.get(Product, unavailable.id).stock == 0
+        assert order.payment_status == "paid"
+        assert order.status == "review"
