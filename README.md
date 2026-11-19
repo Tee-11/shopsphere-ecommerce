@@ -4,7 +4,7 @@ A configurable Flask e-commerce starter platform intended for demonstration and 
 
 ## Current project status
 
-This is the first working foundation, not yet a finished commercial release. The storefront, product catalogue, customer accounts, session cart, order creation, basic admin product/order management, health check and database setup are included. Payment collection, shipping integrations, image uploads, advanced inventory controls, automated tests and production hardening remain to be completed and verified.
+This is the first working foundation, not yet a finished commercial release. The storefront, product catalogue, customer accounts, session cart, order creation, admin product creation/editing, product visibility controls, order status management, health check and database setup are included. Payment collection, shipping integrations, image uploads, advanced inventory controls, automated tests and production hardening remain to be completed and verified.
 
 ## Technology
 
@@ -39,7 +39,7 @@ Create a Neon project and database, then copy its pooled or direct PostgreSQL co
 
 ## Important payment note
 
-Checkout currently creates an unpaid order only. It does not collect money. Paystack and other payment gateways must be integrated and verified server-side before this software is used for live transactions.
+Checkout currently creates an unpaid demo order only. It does not collect money or reduce stock. Stock must be deducted only after a payment is securely verified in a future payment integration. Paystack and other payment gateways must be integrated and verified server-side before this software is used for live transactions.
 
 ## Admin access
 
