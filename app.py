@@ -189,7 +189,7 @@ def create_app():
             flash("Email or password is incorrect.", "error")
         return render_template("auth.html", mode="login")
 
-    @app.get("/logout")
+    @app.post("/logout")
     @login_required
     def logout():
         logout_user()
@@ -224,7 +224,6 @@ def create_app():
                         flash("A product's stock has changed. Please review your cart.", "error")
                         return redirect(url_for("cart"))
                     order.items.append(OrderItem(product_name=product.name, quantity=qty, unit_price=product.price))
-                    product.stock -= qty
                 db.session.add(order)
                 db.session.commit()
                 session["cart"] = {}
@@ -272,6 +271,48 @@ def create_app():
                 flash("Product added.", "success")
                 return redirect(url_for("admin_dashboard"))
         return render_template("product_form.html", categories=categories)
+
+
+    @app.route("/admin/products/<int:product_id>/edit", methods=["GET", "POST"])
+    @admin_required
+    def admin_product_edit(product_id):
+        product = db.session.get(Product, product_id) or abort(404)
+        categories = Category.query.order_by(Category.name).all()
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            slug = request.form.get("slug", "").strip().lower()
+            description = request.form.get("description", "").strip()
+            image_url = request.form.get("image_url", "").strip()
+            category_value = request.form.get("category_id", "").strip()
+            try:
+                price = Decimal(request.form.get("price", ""))
+                stock = int(request.form.get("stock", ""))
+                category_id = int(category_value) if category_value else None
+            except (InvalidOperation, ValueError):
+                flash("Enter a valid price, stock quantity and category.", "error")
+                return render_template("product_form.html", categories=categories, product=product)
+            from urllib.parse import urlparse
+            image_scheme = urlparse(image_url).scheme if image_url else ""
+            duplicate_slug = Product.query.filter(Product.slug == slug, Product.id != product.id).first()
+            valid_category = category_id is None or db.session.get(Category, category_id) is not None
+            if (not name or len(name) > 180 or not slug or len(slug) > 200
+                    or any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789-" for ch in slug)
+                    or price < 0 or stock < 0 or duplicate_slug or not valid_category
+                    or (image_url and image_scheme not in {"http", "https"})):
+                flash("Check the product details. Use a unique lowercase URL slug, valid price, stock and image URL.", "error")
+            else:
+                product.name = name
+                product.slug = slug
+                product.description = description
+                product.image_url = image_url
+                product.price = price
+                product.stock = stock
+                product.category_id = category_id
+                product.featured = "featured" in request.form
+                db.session.commit()
+                flash("Product updated.", "success")
+                return redirect(url_for("admin_dashboard"))
+        return render_template("product_form.html", categories=categories, product=product)
 
     @app.post("/admin/products/<int:product_id>/toggle")
     @admin_required
