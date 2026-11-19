@@ -245,6 +245,25 @@ def create_app():
                                users_count=User.query.count(), products_count=Product.query.count(),
                                orders_count=Order.query.count())
 
+
+    @app.route("/admin/categories/new", methods=["GET", "POST"])
+    @admin_required
+    def admin_category_new():
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            slug = request.form.get("slug", "").strip().lower()
+            if (not name or len(name) > 80 or not slug or len(slug) > 90
+                    or any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789-" for ch in slug)):
+                flash("Enter a category name and a lowercase URL slug using letters, numbers and hyphens.", "error")
+            elif Category.query.filter(or_(Category.name.ilike(name), Category.slug == slug)).first():
+                flash("A category with that name or slug already exists.", "error")
+            else:
+                db.session.add(Category(name=name, slug=slug))
+                db.session.commit()
+                flash("Category created.", "success")
+                return redirect(url_for("admin_dashboard"))
+        return render_template("category_form.html")
+
     @app.route("/admin/products/new", methods=["GET", "POST"])
     @admin_required
     def admin_product_new():
