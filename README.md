@@ -4,7 +4,7 @@ A configurable Flask e-commerce starter platform intended for demonstration and 
 
 ## Current project status
 
-This is the first working foundation, not yet a finished commercial release. The storefront, product catalogue, customer accounts, session cart, order creation, admin product creation/editing, product visibility controls, order status management, health check and database setup are included. Paystack checkout initialization and server-side callback verification are implemented for a configured merchant account. Shipping integrations, managed image uploads, advanced inventory controls, broader automated coverage and full production hardening remain to be completed and independently verified.
+This is the first working foundation, not yet a finished commercial release. The storefront, product catalogue, customer accounts, session cart, order creation, admin product creation/editing, product visibility controls, order status management, health check and database setup are included. Paystack checkout initialization and server-side callback verification are implemented for a configured merchant account. Shipping integrations, managed image uploads, discounts/tax rules, customer email notifications, returns/refunds, database migrations beyond the current compatibility adjustment, broader automated coverage and a full production security review remain before a commercial launch.
 
 ## Technology
 
@@ -32,7 +32,7 @@ Run the test suite locally with `pytest -q`. GitHub Actions also runs the tests 
 
 ## Render + Neon
 
-Create a Neon project and database, then copy its pooled or direct PostgreSQL connection string into Render as DATABASE_URL. Ensure the URL starts with `postgresql://` and includes SSL settings required by Neon. Set a unique SECRET_KEY, DEMO_MODE=true for the public demo, STORE_NAME, CURRENCY, and a long random SETUP_TOKEN. For payment testing on a separate non-demo deployment, set DEMO_MODE=false and add PAYSTACK_SECRET_KEY using a Paystack test secret key in Render's private environment settings. Configure the callback URL as your deployed site's /payment/callback if required by your Paystack dashboard. Deploy using the included render.yaml. For the first admin, open /setup-admin and enter the SETUP_TOKEN plus the admin details. This page disables itself after the first admin is created. Keep the token private and remove or rotate it after setup.
+Create a Neon project and database, then copy its pooled or direct PostgreSQL connection string into Render as DATABASE_URL. Ensure the URL starts with `postgresql://` and includes SSL settings required by Neon. Set a unique SECRET_KEY, DEMO_MODE=true for the public demo, STORE_NAME, CURRENCY, and a long random SETUP_TOKEN. For payment testing on a separate non-demo deployment, set DEMO_MODE=false and add PAYSTACK_SECRET_KEY using a Paystack test secret key in Render's private environment settings. Set the Paystack callback URL to `https://YOUR-RENDER-SERVICE.onrender.com/payment/callback` and the webhook URL to `https://YOUR-RENDER-SERVICE.onrender.com/payment/webhook` in the Paystack dashboard. The webhook signature is checked and the transaction is independently verified server-side; duplicate successful webhook events are handled safely. Deploy using the included render.yaml. For the first admin, open /setup-admin and enter the SETUP_TOKEN plus the admin details. This page disables itself after the first admin is created. Keep the token private and remove or rotate it after setup.
 
 ## Demo and production modes
 
