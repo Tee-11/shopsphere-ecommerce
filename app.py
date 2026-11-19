@@ -433,10 +433,16 @@ def create_app():
     @app.get("/admin")
     @admin_required
     def admin_dashboard():
+        paid_revenue = db.session.query(db.func.coalesce(db.func.sum(Order.total), 0)).filter_by(payment_status="paid").scalar()
+        paid_orders_count = Order.query.filter_by(payment_status="paid").count()
+        pending_orders_count = Order.query.filter_by(status="pending").count()
+        low_stock_count = Product.query.filter(Product.active.is_(True), Product.stock <= 5).count()
         return render_template("admin.html", products=Product.query.order_by(Product.created_at.desc()).all(),
                                orders=Order.query.order_by(Order.created_at.desc()).limit(30).all(),
                                users_count=User.query.count(), products_count=Product.query.count(),
-                               orders_count=Order.query.count())
+                               orders_count=Order.query.count(), paid_revenue=paid_revenue,
+                               paid_orders_count=paid_orders_count, pending_orders_count=pending_orders_count,
+                               low_stock_count=low_stock_count)
 
 
     @app.route("/admin/categories/new", methods=["GET", "POST"])
