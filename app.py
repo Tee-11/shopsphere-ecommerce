@@ -158,7 +158,7 @@ def create_app():
                 cart_data[product_id] = min(int(cart_data.get(product_id, 0)) + 1, product.stock)
                 session["cart"] = cart_data
                 flash("Added to your cart.", "success")
-            return redirect(request.referrer or url_for("shop"))
+            return redirect(url_for("cart"))
         lines, total = [], Decimal("0.00")
         for product_id, quantity in cart_data.items():
             product = db.session.get(Product, int(product_id)) if str(product_id).isdigit() else None
@@ -375,17 +375,25 @@ def create_app():
             slug = request.form.get("slug", "").strip().lower()
             description = request.form.get("description", "").strip()
             image_url = request.form.get("image_url", "").strip()
+            category_value = request.form.get("category_id", "").strip()
             try:
-                price = Decimal(request.form.get("price", "0"))
-                stock = int(request.form.get("stock", "0"))
+                price = Decimal(request.form.get("price", ""))
+                stock = int(request.form.get("stock", ""))
+                category_id = int(category_value) if category_value else None
             except (InvalidOperation, ValueError):
-                flash("Enter a valid price and stock quantity.", "error")
+                flash("Enter a valid price, stock quantity and category.", "error")
                 return render_template("product_form.html", categories=categories)
-            if not name or not slug or price < 0 or stock < 0 or Product.query.filter_by(slug=slug).first():
-                flash("Check the product details. Name and unique slug are required.", "error")
+            from urllib.parse import urlparse
+            image_scheme = urlparse(image_url).scheme if image_url else ""
+            valid_category = category_id is None or db.session.get(Category, category_id) is not None
+            valid_slug = bool(slug) and len(slug) <= 200 and all(ch in "abcdefghijklmnopqrstuvwxyz0123456789-" for ch in slug)
+            if (not name or len(name) > 180 or not valid_slug or price < 0 or not price.is_finite()
+                    or stock < 0 or not valid_category or Product.query.filter_by(slug=slug).first()
+                    or (image_url and image_scheme not in {"http", "https"})):
+                flash("Check the product details, unique lowercase slug, price, stock, category and image URL.", "error")
             else:
                 product = Product(name=name, slug=slug, description=description, image_url=image_url,
-                                  price=price, stock=stock, category_id=request.form.get("category_id") or None,
+                                  price=price, stock=stock, category_id=category_id,
                                   featured=bool(request.form.get("featured")))
                 db.session.add(product)
                 db.session.commit()
