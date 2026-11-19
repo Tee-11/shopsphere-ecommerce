@@ -287,7 +287,7 @@ def create_app():
         if not reference:
             flash("Payment reference is missing.", "error")
             return redirect(url_for("my_orders"))
-        order = Order.query.filter_by(reference=reference, customer_id=current_user.id).first()
+        order = Order.query.filter_by(reference=reference, customer_id=current_user.id).with_for_update().first()
         if not order:
             abort(404)
         if order.payment_status == "paid":
@@ -516,10 +516,14 @@ def create_app():
     def admin_order_status(order_id):
         order = db.session.get(Order, order_id) or abort(404)
         status = request.form.get("status", "")
-        if status in {"pending", "processing", "shipped", "completed", "cancelled"}:
-            order.status = status
-            db.session.commit()
-            flash("Order status updated.", "success")
+        allowed_statuses = {"pending", "processing", "shipped", "completed", "cancelled", "review"}
+        if status in allowed_statuses:
+            if status in {"processing", "shipped", "completed"} and order.payment_status != "paid" and not app.config["DEMO_MODE"]:
+                flash("This order cannot be fulfilled until payment is verified.", "error")
+            else:
+                order.status = status
+                db.session.commit()
+                flash("Order status updated.", "success")
         return redirect(url_for("admin_dashboard"))
 
 
