@@ -1,0 +1,358 @@
+import os
+from decimal import Decimal, InvalidOperation
+from functools import wraps
+from flask import Flask, render_template, request, redirect, url_for, flash, session, abort
+from flask_sqlalchemy import SQLAlchemy
+from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
+from flask_wtf.csrf import CSRFProtect
+from werkzeug.security import generate_password_hash, check_password_hash
+from sqlalchemy import or_
+
+from config import Config
+
+db = SQLAlchemy()
+login_manager = LoginManager()
+csrf = CSRFProtect()
+
+class User(UserMixin, db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    email = db.Column(db.String(255), unique=True, nullable=False, index=True)
+    password_hash = db.Column(db.String(255), nullable=False)
+    is_admin = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.DateTime, server_default=db.func.now())
+
+    def set_password(self, password):
+        self.password_hash = generate_password_hash(password)
+
+    def check_password(self, password):
+        return check_password_hash(self.password_hash, password)
+
+class Category(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), unique=True, nullable=False)
+    slug = db.Column(db.String(90), unique=True, nullable=False)
+
+class Product(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(180), nullable=False)
+    slug = db.Column(db.String(200), unique=True, nullable=False, index=True)
+    description = db.Column(db.Text, nullable=False, default="")
+    price = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+    image_url = db.Column(db.String(500), nullable=False, default="")
+    stock = db.Column(db.Integer, nullable=False, default=0)
+    category_id = db.Column(db.Integer, db.ForeignKey("category.id"))
+    active = db.Column(db.Boolean, default=True, nullable=False)
+    featured = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.DateTime, server_default=db.func.now())
+    category = db.relationship("Category", backref="products")
+
+class Order(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    reference = db.Column(db.String(40), unique=True, nullable=False, index=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    customer_name = db.Column(db.String(120), nullable=False)
+    email = db.Column(db.String(255), nullable=False)
+    address = db.Column(db.Text, nullable=False)
+    total = db.Column(db.Numeric(12, 2), nullable=False)
+    status = db.Column(db.String(30), default="pending", nullable=False)
+    payment_status = db.Column(db.String(30), default="unpaid", nullable=False)
+    created_at = db.Column(db.DateTime, server_default=db.func.now())
+    customer = db.relationship("User", backref="orders")
+    items = db.relationship("OrderItem", backref="order", cascade="all, delete-orphan")
+
+class OrderItem(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    order_id = db.Column(db.Integer, db.ForeignKey("order.id"), nullable=False)
+    product_name = db.Column(db.String(180), nullable=False)
+    quantity = db.Column(db.Integer, nullable=False)
+    unit_price = db.Column(db.Numeric(12, 2), nullable=False)
+
+@login_manager.user_loader
+def load_user(user_id):
+    return db.session.get(User, int(user_id))
+
+def admin_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if not current_user.is_admin:
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+def create_app():
+    app = Flask(__name__)
+    app.config.from_object(Config)
+    db.init_app(app)
+    login_manager.init_app(app)
+    login_manager.login_view = "login"
+    login_manager.login_message_category = "info"
+    csrf.init_app(app)
+
+    @app.context_processor
+    def shared_context():
+        return {"store_name": app.config["STORE_NAME"], "currency": app.config["CURRENCY"], "demo_mode": app.config["DEMO_MODE"]}
+
+    @app.template_filter("money")
+    def money(value):
+        try:
+            return f"{Decimal(value):,.2f}"
+        except (InvalidOperation, TypeError):
+            return "0.00"
+
+    @app.get("/")
+    def home():
+        featured = Product.query.filter_by(active=True).order_by(Product.featured.desc(), Product.created_at.desc()).limit(8).all()
+        categories = Category.query.order_by(Category.name).all()
+        return render_template("home.html", products=featured, categories=categories)
+
+    @app.get("/shop")
+    def shop():
+        q = request.args.get("q", "").strip()
+        category = request.args.get("category", "").strip()
+        query = Product.query.filter_by(active=True)
+        if q:
+            query = query.filter(or_(Product.name.ilike(f"%{q}%"), Product.description.ilike(f"%{q}%")))
+        if category:
+            query = query.join(Category).filter(Category.slug == category)
+        products = query.order_by(Product.featured.desc(), Product.created_at.desc()).all()
+        return render_template("shop.html", products=products, categories=Category.query.order_by(Category.name).all(), q=q, selected_category=category)
+
+    @app.get("/product/<slug>")
+    def product_detail(slug):
+        product = Product.query.filter_by(slug=slug, active=True).first_or_404()
+        return render_template("product.html", product=product)
+
+    @app.route("/cart", methods=["GET", "POST"])
+    def cart():
+        cart_data = session.get("cart", {})
+        if request.method == "POST":
+            product_id = str(request.form.get("product_id", ""))
+            product = db.session.get(Product, int(product_id)) if product_id.isdigit() else None
+            if not product or not product.active or product.stock < 1:
+                flash("That product is currently unavailable.", "error")
+            else:
+                cart_data[product_id] = min(int(cart_data.get(product_id, 0)) + 1, product.stock)
+                session["cart"] = cart_data
+                flash("Added to your cart.", "success")
+            return redirect(request.referrer or url_for("shop"))
+        lines, total = [], Decimal("0.00")
+        for product_id, quantity in cart_data.items():
+            product = db.session.get(Product, int(product_id)) if str(product_id).isdigit() else None
+            if product and product.active:
+                qty = max(1, min(int(quantity), product.stock))
+                subtotal = Decimal(product.price) * qty
+                lines.append({"product": product, "quantity": qty, "subtotal": subtotal})
+                total += subtotal
+        return render_template("cart.html", lines=lines, total=total)
+
+    @app.post("/cart/remove/<int:product_id>")
+    def remove_from_cart(product_id):
+        cart_data = session.get("cart", {})
+        cart_data.pop(str(product_id), None)
+        session["cart"] = cart_data
+        return redirect(url_for("cart"))
+
+    @app.route("/register", methods=["GET", "POST"])
+    def register():
+        if current_user.is_authenticated:
+            return redirect(url_for("home"))
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            email = request.form.get("email", "").strip().lower()
+            password = request.form.get("password", "")
+            if not name or len(name) > 120 or "@" not in email or len(password) < 8:
+                flash("Enter a valid name and email. Passwords must contain at least 8 characters.", "error")
+            elif User.query.filter_by(email=email).first():
+                flash("An account with that email already exists.", "error")
+            else:
+                user = User(name=name, email=email)
+                user.set_password(password)
+                db.session.add(user)
+                db.session.commit()
+                login_user(user)
+                flash("Your account has been created.", "success")
+                return redirect(url_for("home"))
+        return render_template("auth.html", mode="register")
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if current_user.is_authenticated:
+            return redirect(url_for("home"))
+        if request.method == "POST":
+            email = request.form.get("email", "").strip().lower()
+            user = User.query.filter_by(email=email).first()
+            if user and user.check_password(request.form.get("password", "")):
+                login_user(user)
+                return redirect(url_for("admin_dashboard" if user.is_admin else "home"))
+            flash("Email or password is incorrect.", "error")
+        return render_template("auth.html", mode="login")
+
+    @app.get("/logout")
+    @login_required
+    def logout():
+        logout_user()
+        flash("You have been signed out.", "success")
+        return redirect(url_for("home"))
+
+    @app.route("/checkout", methods=["GET", "POST"])
+    @login_required
+    def checkout():
+        cart_data = session.get("cart", {})
+        lines, total = [], Decimal("0.00")
+        for product_id, quantity in cart_data.items():
+            product = db.session.get(Product, int(product_id)) if str(product_id).isdigit() else None
+            if product and product.active and product.stock > 0:
+                qty = max(1, min(int(quantity), product.stock))
+                lines.append((product, qty))
+                total += Decimal(product.price) * qty
+        if not lines:
+            flash("Your cart is empty.", "error")
+            return redirect(url_for("cart"))
+        if request.method == "POST":
+            address = request.form.get("address", "").strip()
+            if len(address) < 8:
+                flash("Please enter a complete delivery address.", "error")
+            else:
+                import secrets
+                order = Order(reference="SS-" + secrets.token_hex(6).upper(), customer_id=current_user.id,
+                              customer_name=current_user.name, email=current_user.email, address=address, total=total)
+                for product, qty in lines:
+                    if product.stock < qty:
+                        db.session.rollback()
+                        flash("A product's stock has changed. Please review your cart.", "error")
+                        return redirect(url_for("cart"))
+                    order.items.append(OrderItem(product_name=product.name, quantity=qty, unit_price=product.price))
+                    product.stock -= qty
+                db.session.add(order)
+                db.session.commit()
+                session["cart"] = {}
+                flash("Order placed. Payment is not collected in this demo build; the order is marked unpaid.", "success")
+                return redirect(url_for("my_orders"))
+        return render_template("checkout.html", lines=lines, total=total)
+
+    @app.get("/account/orders")
+    @login_required
+    def my_orders():
+        orders = Order.query.filter_by(customer_id=current_user.id).order_by(Order.created_at.desc()).all()
+        return render_template("orders.html", orders=orders, admin=False)
+
+    @app.get("/admin")
+    @admin_required
+    def admin_dashboard():
+        return render_template("admin.html", products=Product.query.order_by(Product.created_at.desc()).all(),
+                               orders=Order.query.order_by(Order.created_at.desc()).limit(30).all(),
+                               users_count=User.query.count(), products_count=Product.query.count(),
+                               orders_count=Order.query.count())
+
+    @app.route("/admin/products/new", methods=["GET", "POST"])
+    @admin_required
+    def admin_product_new():
+        categories = Category.query.order_by(Category.name).all()
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            slug = request.form.get("slug", "").strip().lower()
+            description = request.form.get("description", "").strip()
+            image_url = request.form.get("image_url", "").strip()
+            try:
+                price = Decimal(request.form.get("price", "0"))
+                stock = int(request.form.get("stock", "0"))
+            except (InvalidOperation, ValueError):
+                flash("Enter a valid price and stock quantity.", "error")
+                return render_template("product_form.html", categories=categories)
+            if not name or not slug or price < 0 or stock < 0 or Product.query.filter_by(slug=slug).first():
+                flash("Check the product details. Name and unique slug are required.", "error")
+            else:
+                product = Product(name=name, slug=slug, description=description, image_url=image_url,
+                                  price=price, stock=stock, category_id=request.form.get("category_id") or None,
+                                  featured=bool(request.form.get("featured")))
+                db.session.add(product)
+                db.session.commit()
+                flash("Product added.", "success")
+                return redirect(url_for("admin_dashboard"))
+        return render_template("product_form.html", categories=categories)
+
+    @app.post("/admin/products/<int:product_id>/toggle")
+    @admin_required
+    def admin_product_toggle(product_id):
+        product = db.session.get(Product, product_id) or abort(404)
+        product.active = not product.active
+        db.session.commit()
+        flash("Product visibility updated.", "success")
+        return redirect(url_for("admin_dashboard"))
+
+    @app.post("/admin/orders/<int:order_id>/status")
+    @admin_required
+    def admin_order_status(order_id):
+        order = db.session.get(Order, order_id) or abort(404)
+        status = request.form.get("status", "")
+        if status in {"pending", "processing", "shipped", "completed", "cancelled"}:
+            order.status = status
+            db.session.commit()
+            flash("Order status updated.", "success")
+        return redirect(url_for("admin_dashboard"))
+
+    @app.get("/health")
+    def health():
+        try:
+            db.session.execute(db.text("SELECT 1"))
+            return {"status": "ok", "database": "connected", "mode": "demo" if app.config["DEMO_MODE"] else "production"}
+        except Exception:
+            db.session.rollback()
+            return {"status": "degraded", "database": "unavailable"}, 503
+
+    @app.cli.command("init-db")
+    def init_db_command():
+        db.create_all()
+        print("Database tables created.")
+
+    @app.cli.command("seed-demo")
+    def seed_demo_command():
+        db.create_all()
+        if Product.query.first():
+            print("Products already exist; skipping demo seed.")
+            return
+        names = [
+            ("Everyday Backpack", "everyday-backpack", "A versatile everyday backpack with organised storage.", "Accessories", 18500, 18, "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?w=900"),
+            ("Minimal Wristwatch", "minimal-wristwatch", "A clean, modern watch for everyday wear.", "Accessories", 32500, 12, "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=900"),
+            ("Wireless Headphones", "wireless-headphones", "Comfortable wireless headphones for work and travel.", "Electronics", 48900, 9, "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=900"),
+            ("Classic Trainers", "classic-trainers", "Comfortable trainers with a timeless silhouette.", "Fashion", 42000, 15, "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=900"),
+            ("Ceramic Table Lamp", "ceramic-table-lamp", "A warm, understated lamp for modern interiors.", "Home", 27500, 7, "https://images.unsplash.com/photo-1507473885765-e6ed057f782c?w=900"),
+            ("Everyday Sunglasses", "everyday-sunglasses", "Lightweight sunglasses with a classic frame.", "Fashion", 16000, 20, "https://images.unsplash.com/photo-1511499767150-a48a237f0083?w=900"),
+        ]
+        for name, slug, description, category_name, price, stock, image in names:
+            category = Category.query.filter_by(name=category_name).first()
+            if not category:
+                category = Category(name=category_name, slug=category_name.lower())
+                db.session.add(category)
+                db.session.flush()
+            db.session.add(Product(name=name, slug=slug, description=description, category=category,
+                                   price=price, stock=stock, image_url=image, featured=True))
+        db.session.commit()
+        print("Demo products added.")
+
+    @app.cli.command("create-admin")
+    def create_admin_command():
+        import getpass
+        email = input("Admin email: ").strip().lower()
+        name = input("Admin name: ").strip()
+        password = getpass.getpass("Admin password (minimum 12 characters): ")
+        if len(password) < 12 or User.query.filter_by(email=email).first():
+            print("Password too short or email already registered.")
+            return
+        user = User(name=name, email=email, is_admin=True)
+        user.set_password(password)
+        db.session.add(user)
+        db.session.commit()
+        print("Admin account created.")
+
+    with app.app_context():
+        db.create_all()
+
+    return app
+
+app = create_app()
+
+if __name__ == "__main__":
+    app.run(debug=os.getenv("FLASK_DEBUG", "false").lower() == "true")
