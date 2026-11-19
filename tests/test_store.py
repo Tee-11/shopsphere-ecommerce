@@ -111,18 +111,13 @@ def test_verified_paystack_callback_marks_order_paid_and_decrements_stock(store,
     with client.session_transaction() as session:
         session["cart"] = {str(ids["product"]): 2}
 
-    checkout = client.post(
-        "/checkout",
-        data={"address": "12 Example Street, Lagos, Nigeria"},
-        follow_redirects=False,
-    )
-    assert checkout.status_code == 302
-    with shop_app.app_context():
-        order = Order.query.one()
-        reference = order.reference
-        assert order.payment_status == "unpaid"
+    reference_holder = {}
 
     def fake_verify(path, secret, payload=None):
+        if path == "/transaction/initialize":
+            reference_holder["reference"] = payload["reference"]
+            return {"authorization_url": "https://checkout.example.test/pay"}
+        reference = reference_holder["reference"]
         assert path == f"/transaction/verify/{reference}"
         return {
             "status": "success",
@@ -133,6 +128,17 @@ def test_verified_paystack_callback_marks_order_paid_and_decrements_stock(store,
         }
 
     monkeypatch.setattr(shop_module, "paystack_request", fake_verify)
+    checkout = client.post(
+        "/checkout",
+        data={"address": "12 Example Street, Lagos, Nigeria"},
+        follow_redirects=False,
+    )
+    assert checkout.status_code == 302
+    assert checkout.headers["Location"] == "https://checkout.example.test/pay"
+    with shop_app.app_context():
+        order = Order.query.one()
+        reference = order.reference
+        assert order.payment_status == "unpaid"
     response = client.get(f"/payment/callback?reference={reference}", follow_redirects=True)
     assert response.status_code == 200
     with shop_app.app_context():
