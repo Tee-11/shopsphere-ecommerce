@@ -759,26 +759,27 @@ def create_app():
                     db.session.execute(text(statement))
                     db.session.commit()
 
-    if app.config["DEMO_MODE"] and not Product.query.first():
-        demo_items = [
-            ("Everyday Backpack", "everyday-backpack", "A versatile everyday backpack with organised storage.", "Accessories", 18500, 18, "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?w=900"),
-            ("Minimal Wristwatch", "minimal-wristwatch", "A clean, modern watch for everyday wear.", "Accessories", 32500, 12, "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=900"),
-            ("Wireless Headphones", "wireless-headphones", "Comfortable wireless headphones for work and travel.", "Electronics", 48900, 9, "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=900"),
-            ("Classic Trainers", "classic-trainers", "Comfortable trainers with a timeless silhouette.", "Fashion", 42000, 15, "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=900"),
-            ("Ceramic Table Lamp", "ceramic-table-lamp", "A warm, understated lamp for modern interiors.", "Home", 27500, 7, "https://images.unsplash.com/photo-1507473885765-e6ed057f782c?w=900"),
-            ("Everyday Sunglasses", "everyday-sunglasses", "Lightweight sunglasses with a classic frame.", "Fashion", 16000, 20, "https://images.unsplash.com/photo-1511499767150-a48a237f0083?w=900"),
-        ]
-        for name, slug, description, category_name, price, stock, image in demo_items:
-            category = Category.query.filter_by(name=category_name).first()
-            if not category:
-                category = Category(name=category_name, slug=category_name.lower())
-                db.session.add(category)
-                db.session.flush()
-            db.session.add(Product(name=name, slug=slug, description=description, category=category,
-                                   price=price, stock=stock, image_url=image, featured=True))
-        db.session.commit()
-
-
+    with app.app_context():
+        if app.config["DEMO_MODE"] and not Product.query.first():
+            demo_items = [
+                ("Everyday Backpack", "everyday-backpack", "A versatile everyday backpack with organised storage.", "Accessories", 18500, 18, "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?w=900"),
+                ("Minimal Wristwatch", "minimal-wristwatch", "A clean, modern watch for everyday wear.", "Accessories", 32500, 12, "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=900"),
+                ("Wireless Headphones", "wireless-headphones", "Comfortable wireless headphones for work and travel.", "Electronics", 48900, 9, "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=900"),
+                ("Classic Trainers", "classic-trainers", "Comfortable trainers with a timeless silhouette.", "Fashion", 42000, 15, "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=900"),
+                ("Ceramic Table Lamp", "ceramic-table-lamp", "A warm, understated lamp for modern interiors.", "Home", 27500, 7, "https://images.unsplash.com/photo-1507473885765-e6ed057f782c?w=900"),
+                ("Everyday Sunglasses", "everyday-sunglasses", "Lightweight sunglasses with a classic frame.", "Fashion", 16000, 20, "https://images.unsplash.com/photo-1511499767150-a48a237f0083?w=900"),
+            ]
+            for name, slug, description, category_name, price, stock, image in demo_items:
+                category = Category.query.filter_by(name=category_name).first()
+                if not category:
+                    category = Category(name=category_name, slug=category_name.lower())
+                    db.session.add(category)
+                    db.session.flush()
+                db.session.add(Product(name=name, slug=slug, description=description, category=category,
+                                       price=price, stock=stock, image_url=image, featured=True))
+            db.session.commit()
+    
+    
     return app
 
 app = create_app()
