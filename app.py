@@ -1,5 +1,7 @@
 import os
 import json
+import hmac
+import hashlib
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 from decimal import Decimal, InvalidOperation
@@ -332,6 +334,63 @@ def create_app():
             return redirect(url_for("my_orders"))
         flash("Payment confirmed. Your order is now processing.", "success")
         return redirect(url_for("my_orders"))
+
+
+    @app.post("/payment/webhook")
+    @csrf.exempt
+    def payment_webhook():
+        secret_key = app.config["PAYSTACK_SECRET_KEY"]
+        signature = request.headers.get("x-paystack-signature", "")
+        raw_body = request.get_data()
+        if not secret_key or not signature:
+            abort(401)
+        expected_signature = hmac.new(
+            secret_key.encode("utf-8"), raw_body, hashlib.sha512
+        ).hexdigest()
+        if not hmac.compare_digest(signature, expected_signature):
+            abort(401)
+        try:
+            event = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            abort(400)
+        if event.get("event") != "charge.success":
+            return {"status": "ignored"}
+        reference = (event.get("data") or {}).get("reference", "")
+        if not reference:
+            abort(400)
+        try:
+            payment = paystack_request("/transaction/verify/" + reference, secret_key)
+        except RuntimeError:
+            return {"status": "verification_pending"}, 503
+        order = Order.query.filter_by(reference=reference).with_for_update().first()
+        if not order:
+            return {"status": "unknown_order"}, 404
+        if order.payment_status == "paid":
+            return {"status": "already_confirmed"}
+        expected_amount = int((Decimal(order.total) * 100).quantize(Decimal("1")))
+        if (payment.get("status") != "success"
+                or payment.get("reference") != order.reference
+                or int(payment.get("amount", -1)) != expected_amount
+                or payment.get("currency") != app.config["CURRENCY"]
+                or (payment.get("customer") or {}).get("email", "").lower() != order.email.lower()):
+            order.payment_status = "failed"
+            db.session.commit()
+            return {"status": "payment_mismatch"}, 400
+        for item in order.items:
+            if item.product_id:
+                product = db.session.execute(
+                    db.select(Product).where(Product.id == item.product_id).with_for_update()
+                ).scalar_one_or_none()
+                if not product or product.stock < item.quantity:
+                    order.payment_status = "paid"
+                    order.status = "review"
+                    db.session.commit()
+                    return {"status": "paid_stock_review"}
+                product.stock -= item.quantity
+        order.payment_status = "paid"
+        order.status = "processing"
+        db.session.commit()
+        return {"status": "confirmed"}
 
     @app.get("/account/orders")
     @login_required
