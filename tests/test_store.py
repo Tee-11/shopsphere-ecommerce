@@ -1,4 +1,5 @@
 import pytest
+import app as shop_module
 
 from app import app as shop_app, db, User, Product, Order
 
@@ -101,3 +102,42 @@ def test_unpaid_demo_order_does_not_reduce_stock(store):
         assert product.stock == 6
         assert order.payment_status == "unpaid"
         assert order.total == 30000
+
+
+def test_verified_paystack_callback_marks_order_paid_and_decrements_stock(store, monkeypatch):
+    client, ids = store
+    sign_in(client, "customer@example.test")
+    shop_app.config.update(DEMO_MODE=False, PAYSTACK_SECRET_KEY="sk_test_example")
+    with client.session_transaction() as session:
+        session["cart"] = {str(ids["product"]): 2}
+
+    checkout = client.post(
+        "/checkout",
+        data={"address": "12 Example Street, Lagos, Nigeria"},
+        follow_redirects=False,
+    )
+    assert checkout.status_code == 302
+    with shop_app.app_context():
+        order = Order.query.one()
+        reference = order.reference
+        assert order.payment_status == "unpaid"
+
+    def fake_verify(path, secret, payload=None):
+        assert path == f"/transaction/verify/{reference}"
+        return {
+            "status": "success",
+            "reference": reference,
+            "amount": 3000000,
+            "currency": "NGN",
+            "customer": {"email": "customer@example.test"},
+        }
+
+    monkeypatch.setattr(shop_module, "paystack_request", fake_verify)
+    response = client.get(f"/payment/callback?reference={reference}", follow_redirects=True)
+    assert response.status_code == 200
+    with shop_app.app_context():
+        product = db.session.get(Product, ids["product"])
+        order = Order.query.one()
+        assert order.payment_status == "paid"
+        assert order.status == "processing"
+        assert product.stock == 4
