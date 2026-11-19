@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Add category — {{ store_name }}{% endblock %}
+{% block content %}
+<section class="auth-section"><div class="auth-card">
+  <span class="eyebrow">CATALOGUE MANAGEMENT</span>
+  <h1>Add a <em>category.</em></h1>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Category name<input name="name" required maxlength="80" placeholder="Electronics"></label>
+    <label>URL slug<input name="slug" required maxlength="90" pattern="[a-z0-9-]+" placeholder="electronics"></label>
+    <button class="button button-dark button-full" type="submit">Create category ↗</button>
+  </form>
+</div></section>
+{% endblock %}
