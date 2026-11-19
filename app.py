@@ -284,7 +284,7 @@ def create_app():
                 try:
                     send_store_email(
                         app.config, user.email, f"Reset your {app.config['STORE_NAME']} password",
-                        f"Hello {user.name},\\n\\nUse this link within one hour to reset your password:\\n{reset_url}\\n\\nIf you did not request this, ignore this email."
+                        f"Hello {user.name},\n\nUse this link within one hour to reset your password:\n{reset_url}\n\nIf you did not request this, ignore this email."
                     )
                 except Exception:
                     app.logger.exception("Password reset email could not be sent")
@@ -425,7 +425,7 @@ def create_app():
         try:
             send_store_email(
                 app.config, order.email, f"Payment confirmed — {app.config['STORE_NAME']}",
-                f"Hello {order.customer_name},\\n\\nYour payment for order {order.reference} has been confirmed. The order is now processing."
+                f"Hello {order.customer_name},\n\nYour payment for order {order.reference} has been confirmed. The order is now processing."
             )
         except Exception:
             app.logger.exception("Payment confirmation email could not be sent")
@@ -478,7 +478,7 @@ def create_app():
             try:
                 send_store_email(
                     app.config, order.email, f"Payment confirmed — {app.config['STORE_NAME']}",
-                    f"Hello {order.customer_name},\\n\\nYour payment for order {order.reference} has been confirmed. The order is now processing."
+                    f"Hello {order.customer_name},\n\nYour payment for order {order.reference} has been confirmed. The order is now processing."
                 )
             except Exception:
                 app.logger.exception("Webhook payment email could not be sent")
@@ -647,9 +647,9 @@ def create_app():
                     db.session.commit()
                     try:
                         email_body = (
-                            f"Hello {order.customer_name},\\n\\nYour order {order.reference} is now marked as: {status}.\\n"
-                            + (f"Carrier: {order.shipping_carrier}\\n" if order.shipping_carrier else "")
-                            + (f"Tracking number: {order.tracking_number}\\n" if order.tracking_number else "")
+                            f"Hello {order.customer_name},\n\nYour order {order.reference} is now marked as: {status}.\n"
+                            + (f"Carrier: {order.shipping_carrier}\n" if order.shipping_carrier else "")
+                            + (f"Tracking number: {order.tracking_number}\n" if order.tracking_number else "")
                         )
                         send_store_email(app.config, order.email, f"Order update — {app.config['STORE_NAME']}", email_body)
                     except Exception:
