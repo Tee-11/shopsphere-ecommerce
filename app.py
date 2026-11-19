@@ -88,6 +88,22 @@ def admin_required(view):
     return wrapped
 
 
+def upload_product_image(file):
+    if not file or not file.filename:
+        return None
+    if file.mimetype not in {"image/jpeg", "image/png", "image/webp"}:
+        raise ValueError("Use a JPG, PNG or WebP image.")
+    if not app.config.get("CLOUDINARY_URL"):
+        raise RuntimeError("Image hosting is not configured yet. Add CLOUDINARY_URL in the hosting settings.")
+    import cloudinary
+    import cloudinary.uploader
+    cloudinary.config(cloudinary_url=app.config["CLOUDINARY_URL"])
+    result = cloudinary.uploader.upload(file, folder="shopsphere/products", resource_type="image", allowed_formats=["jpg", "jpeg", "png", "webp"], transformation=[{"width": 1600, "height": 1600, "crop": "limit"}])
+    image_url = result.get("secure_url", "")
+    if not image_url.startswith("https://"):
+        raise RuntimeError("The image host did not return a secure image URL.")
+    return image_url
+
 def paystack_request(path, secret_key, payload=None):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = Request(
@@ -433,6 +449,13 @@ def create_app():
             slug = request.form.get("slug", "").strip().lower()
             description = request.form.get("description", "").strip()
             image_url = request.form.get("image_url", "").strip()
+            try:
+                uploaded_image = upload_product_image(request.files.get("image_file"))
+                if uploaded_image:
+                    image_url = uploaded_image
+            except Exception as exc:
+                flash(str(exc) if isinstance(exc, (ValueError, RuntimeError)) else "Image upload failed. Please try again.", "error")
+                return render_template("product_form.html", categories=categories)
             category_value = request.form.get("category_id", "").strip()
             try:
                 price = Decimal(request.form.get("price", ""))
@@ -470,6 +493,13 @@ def create_app():
             slug = request.form.get("slug", "").strip().lower()
             description = request.form.get("description", "").strip()
             image_url = request.form.get("image_url", "").strip()
+            try:
+                uploaded_image = upload_product_image(request.files.get("image_file"))
+                if uploaded_image:
+                    image_url = uploaded_image
+            except Exception as exc:
+                flash(str(exc) if isinstance(exc, (ValueError, RuntimeError)) else "Image upload failed. Please try again.", "error")
+                return render_template("product_form.html", categories=categories, product=product)
             category_value = request.form.get("category_id", "").strip()
             try:
                 price = Decimal(request.form.get("price", ""))
