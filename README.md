@@ -26,6 +26,10 @@ This is the first working foundation, not yet a finished commercial release. The
 7. Create an administrator: `flask --app app create-admin`
 8. Run: `flask --app app run`
 
+## Automated tests
+
+Run the test suite locally with `pytest -q`. GitHub Actions also runs the tests automatically for pushes and pull requests to `main`.
+
 ## Render + Neon
 
 Create a Neon project and database, then copy its pooled or direct PostgreSQL connection string into Render as DATABASE_URL. Ensure the URL starts with `postgresql://` and includes SSL settings required by Neon. Set a unique SECRET_KEY, DEMO_MODE=true for the public demo, STORE_NAME, CURRENCY, and a long random SETUP_TOKEN. Deploy using the included render.yaml. For the first admin, open /setup-admin and enter the SETUP_TOKEN plus the admin details. This page disables itself after the first admin is created. Keep the token private and remove or rotate it after setup.
