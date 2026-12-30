@@ -47,6 +47,8 @@ class Product(db.Model):
     description = db.Column(db.Text, nullable=False, default="")
     price = db.Column(db.Numeric(12, 2), nullable=False, default=0)
     image_url = db.Column(db.String(500), nullable=False, default="")
+    tryon_model_url = db.Column(db.String(1000), nullable=False, default="")
+    tryon_model_type = db.Column(db.String(20), nullable=False, default="adult_male")
     stock = db.Column(db.Integer, nullable=False, default=0)
     category_id = db.Column(db.Integer, db.ForeignKey("category.id"))
     active = db.Column(db.Boolean, default=True, nullable=False)
@@ -205,6 +207,14 @@ def create_app():
     def product_detail(slug):
         product = Product.query.filter_by(slug=slug, active=True).first_or_404()
         return render_template("product.html", product=product)
+
+    @app.get("/product/<slug>/try-on")
+    def product_try_on(slug):
+        product = Product.query.filter_by(slug=slug, active=True).first_or_404()
+        if not product.tryon_model_url:
+            flash("A 3D try-on model is not available for this product yet.", "info")
+            return redirect(url_for("product_detail", slug=product.slug))
+        return render_template("try_on.html", product=product)
 
     @app.route("/cart", methods=["GET", "POST"])
     def cart():
@@ -532,6 +542,8 @@ def create_app():
             slug = request.form.get("slug", "").strip().lower()
             description = request.form.get("description", "").strip()
             image_url = request.form.get("image_url", "").strip()
+            tryon_model_url = request.form.get("tryon_model_url", "").strip()
+            tryon_model_type = request.form.get("tryon_model_type", "adult_male").strip()
             try:
                 uploaded_image = upload_product_image(request.files.get("image_file"))
                 if uploaded_image:
@@ -549,15 +561,19 @@ def create_app():
                 return render_template("product_form.html", categories=categories)
             from urllib.parse import urlparse
             image_scheme = urlparse(image_url).scheme if image_url else ""
+            model_scheme = urlparse(tryon_model_url).scheme if tryon_model_url else ""
+            valid_model_type = tryon_model_type in {"adult_male", "adult_female", "baby"}
+            valid_model_url = not tryon_model_url or (model_scheme == "https" and len(tryon_model_url) <= 1000 and urlparse(tryon_model_url).path.lower().endswith((".glb", ".gltf")))
             valid_category = category_id is None or db.session.get(Category, category_id) is not None
             valid_slug = bool(slug) and len(slug) <= 200 and all(ch in "abcdefghijklmnopqrstuvwxyz0123456789-" for ch in slug)
             if (not name or len(name) > 180 or not valid_slug or price < 0 or not price.is_finite()
                     or stock < 0 or not valid_category or Product.query.filter_by(slug=slug).first()
-                    or (image_url and image_scheme not in {"http", "https"})):
+                    or (image_url and image_scheme not in {"http", "https"}) or not valid_model_url or not valid_model_type):
                 flash("Check the product details, unique lowercase slug, price, stock, category and image URL.", "error")
             else:
                 product = Product(name=name, slug=slug, description=description, image_url=image_url,
                                   price=price, stock=stock, category_id=category_id,
+                                  tryon_model_url=tryon_model_url, tryon_model_type=tryon_model_type,
                                   featured=bool(request.form.get("featured")))
                 db.session.add(product)
                 db.session.commit()
@@ -593,6 +609,9 @@ def create_app():
                 return render_template("product_form.html", categories=categories, product=product)
             from urllib.parse import urlparse
             image_scheme = urlparse(image_url).scheme if image_url else ""
+            model_scheme = urlparse(tryon_model_url).scheme if tryon_model_url else ""
+            valid_model_type = tryon_model_type in {"adult_male", "adult_female", "baby"}
+            valid_model_url = not tryon_model_url or (model_scheme == "https" and len(tryon_model_url) <= 1000 and urlparse(tryon_model_url).path.lower().endswith((".glb", ".gltf")))
             duplicate_slug = Product.query.filter(Product.slug == slug, Product.id != product.id).first()
             valid_category = category_id is None or db.session.get(Category, category_id) is not None
             if (not name or len(name) > 180 or not slug or len(slug) > 200
@@ -605,6 +624,8 @@ def create_app():
                 product.slug = slug
                 product.description = description
                 product.image_url = image_url
+                product.tryon_model_url = tryon_model_url
+                product.tryon_model_type = tryon_model_type
                 product.price = price
                 product.stock = stock
                 product.category_id = category_id
@@ -742,6 +763,13 @@ def create_app():
     with app.app_context():
         db.create_all()
         inspector = inspect(db.engine)
+        if "product" in inspector.get_table_names():
+            product_columns = {column["name"] for column in inspector.get_columns("product")}
+            additions = [("tryon_model_url", "VARCHAR(1000) NOT NULL DEFAULT ''"), ("tryon_model_type", "VARCHAR(20) NOT NULL DEFAULT 'adult_male'")]
+            for column_name, column_type in additions:
+                if column_name not in product_columns:
+                    db.session.execute(text("ALTER TABLE product ADD COLUMN " + column_name + " " + column_type))
+                    db.session.commit()
         if "order_item" in inspector.get_table_names():
             existing_columns = {column["name"] for column in inspector.get_columns("order_item")}
             if "product_id" not in existing_columns:
