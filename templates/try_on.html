@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}3D Try-On — {{ product.name }} — {{ store_name }}{% endblock %}
+{% block content %}
+<section class="page-intro compact"><span class="eyebrow">VIRTUAL FITTING ROOM</span><h1>Try it <em>on.</em></h1><p>{{ product.name }} · {{ currency }} {{ product.price|money }}</p></section>
+<section class="tryon-layout section">
+  <div class="tryon-viewer">
+    <div class="tryon-toolbar"><span>3D MANNEQUIN</span><button type="button" class="table-action" id="tryon-reset">Reset view</button></div>
+    <div id="tryon-stage" class="tryon-stage" data-model-url="{{ product.tryon_model_url }}" data-model-type="{{ product.tryon_model_type }}" aria-label="Interactive 3D mannequin wearing {{ product.name }}"></div>
+    <p id="tryon-status" class="tryon-status" role="status">Loading the 3D fitting room…</p>
+    <div class="tryon-controls"><label>Clothing colour <input id="tryon-colour" type="color" value="#65745b"></label><span>Drag to rotate · Scroll or pinch to zoom</span></div>
+  </div>
+  <aside class="tryon-details"><span class="eyebrow">YOUR SELECTION</span><h2>{{ product.name }}</h2><p>{{ product.description }}</p><strong class="detail-price">{{ currency }} {{ product.price|money }}</strong><form method="post" action="{{ url_for('cart') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="product_id" value="{{ product.id }}"><button class="button button-dark button-full" type="submit" {% if product.stock < 1 %}disabled{% endif %}>{{ 'Add to bag' if product.stock > 0 else 'Out of stock' }} ↗</button></form><a class="quiet-link back-link" href="{{ url_for('product_detail', slug=product.slug) }}">← Back to product</a></aside>
+</section>
+<script type="module" src="{{ url_for('static', filename='js/try-on.js') }}"></script>
+{% endblock %}
