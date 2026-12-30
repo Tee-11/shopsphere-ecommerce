@@ -592,6 +592,8 @@ def create_app():
             slug = request.form.get("slug", "").strip().lower()
             description = request.form.get("description", "").strip()
             image_url = request.form.get("image_url", "").strip()
+            tryon_model_url = request.form.get("tryon_model_url", "").strip()
+            tryon_model_type = request.form.get("tryon_model_type", "adult_male").strip()
             try:
                 uploaded_image = upload_product_image(request.files.get("image_file"))
                 if uploaded_image:
@@ -617,7 +619,7 @@ def create_app():
             if (not name or len(name) > 180 or not slug or len(slug) > 200
                     or any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789-" for ch in slug)
                     or price < 0 or stock < 0 or duplicate_slug or not valid_category
-                    or (image_url and image_scheme not in {"http", "https"})):
+                    or (image_url and image_scheme not in {"http", "https"}) or not valid_model_url or not valid_model_type):
                 flash("Check the product details. Use a unique lowercase URL slug, valid price, stock and image URL.", "error")
             else:
                 product.name = name
