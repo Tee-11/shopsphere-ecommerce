@@ -17,6 +17,16 @@
       <label>Stock quantity<input type="number" name="stock" min="0" step="1" required value="{{ product.stock if product else '' }}"></label>
     </div>
     <label>Category<select name="category_id"><option value="">No category</option>{% for category in categories %}<option value="{{ category.id }}" {% if product and product.category_id == category.id %}selected{% endif %}>{{ category.name }}</option>{% endfor %}</select></label>
+    <div class="admin-panel">
+      <span class="eyebrow">3D VIRTUAL TRY-ON</span>
+      <p class="form-hint">Add a prepared GLB or GLTF clothing model at a public HTTPS URL. The model must be aligned and scaled for the selected mannequin. Leave blank to disable try-on for this product.</p>
+      <label>3D clothing model URL<input type="url" name="tryon_model_url" maxlength="1000" placeholder="https://.../garment.glb" value="{{ product.tryon_model_url if product else '' }}"></label>
+      <label>Mannequin type<select name="tryon_model_type">
+        <option value="adult_male" {% if not product or product.tryon_model_type == 'adult_male' %}selected{% endif %}>Adult male</option>
+        <option value="adult_female" {% if product and product.tryon_model_type == 'adult_female' %}selected{% endif %}>Adult female</option>
+        <option value="baby" {% if product and product.tryon_model_type == 'baby' %}selected{% endif %}>Baby</option>
+      </select></label>
+    </div>
     <label class="checkbox-label"><input type="checkbox" name="featured" {% if product and product.featured %}checked{% endif %}> Feature on homepage</label>
     <button class="button button-dark button-full" type="submit">{{ 'Save changes' if product else 'Save product' }} ↗</button>
   </form>
