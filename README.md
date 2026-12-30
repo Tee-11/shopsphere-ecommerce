@@ -52,3 +52,8 @@ For a hosted installation, create the first administrator at `/setup-admin` usin
 ## Licence and resale
 
 No licence has been selected yet. Before resale, confirm ownership and licences for all dependencies, fonts, images and other assets, then add an appropriate licence and sale agreement.
+
+
+## 3D virtual try-on
+
+Products can optionally include a public HTTPS GLB/GLTF clothing model URL and mannequin type (adult male, adult female or baby). Customers can open the 3D fitting room from a product page, rotate and zoom the mannequin, and preview garment material colours. The garment model must be authored and aligned to the mannequin origin and scale; this viewer does not automatically tailor arbitrary 3D clothing or infer customer body measurements. Host model files on a service that permits cross-origin access. Existing products remain compatible and do not show the try-on link until a model URL is added.
